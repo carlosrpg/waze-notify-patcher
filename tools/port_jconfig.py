@@ -203,6 +203,13 @@ def before_last_return(code, ret="return-void"):
 
 def hooks(port):
     d = port.dst
+    # Compose's AnimatedContent clips its content to the layout box while its state changes, and the speedometer's
+    # state changes with every speed update: the cluster's enlarged dial reaches outside that box and flickered.
+    # ClusterLayout turns the clip off while on the cluster.
+    port.edit_method(find_class(d, "androidx/compose/animation/SizeTransformImpl.smali"), r"^public getClip\(\)Z$",
+                     lambda s, b: b.replace("    return p0\n", "    invoke-static {p0}, Lcom/carlosrpg/wazenotify/ClusterLayout;->sizeClip(Z)Z\n\n    move-result p0\n\n    return p0\n"),
+                     "size-transform clip")
+
     # phone UI on Android Automotive
     port.edit_method(find_class(d, "androidx/car/app/utils/CommonUtils.smali"), r"^public static isAutomotiveOS\(Landroid/content/Context;\)Z$",
                      lambda s, b: f"    .locals 1\n\n    invoke-static {{}}, {P}->isAutomotiveOSForced()Z\n    move-result v0\n    return v0\n",

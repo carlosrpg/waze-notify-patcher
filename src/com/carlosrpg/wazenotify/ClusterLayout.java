@@ -145,6 +145,10 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         if (Math.abs(ty - nav.getTranslationY()) > 0.5f) nav.setTranslationY(ty);
     }
 
+    /** Compose's size-animation clip (tools/port_jconfig.py routes it here): off on the cluster, where it would cut
+     *  the enlarged speedometer back to its own box on every speed update. */
+    public static boolean sizeClip(boolean compose) { return compose && !clusterActive; }
+
     // ---- ETA box ----------------------------------------------------------------------------------------------
     // While an alert shows, Waze hides its ETA drawer (the centred box on the cluster) and shows a full-width compact
     // bar instead. tools/port_jconfig.py routes both visibility flags here: on the cluster the box always stays.
