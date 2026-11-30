@@ -29,6 +29,7 @@ import java.util.List;
 public final class MicrogAuth {
     private static final String TAG = "WazeMicrogAuth";
     private static final String ACCOUNT_TYPE = "app.revanced";   // microG's (ReVanced / MicroG-RE) account type
+    private static final String KEY_PACKAGE = "androidPackageName";   // AccountManager.KEY_ANDROID_PACKAGE_NAME (hidden)
 
     private MicrogAuth() {}
 
@@ -73,6 +74,10 @@ public final class MicrogAuth {
                         proceed(state, controller, b.getString(AccountManager.KEY_AUTHTOKEN), names);
                     } else if (mayAskConsent) {
                         Log.i(TAG, "microG asks the user to allow Waze");
+                        // microG may name the app here by the package it presents to Google (com.waze). Its consent
+                        // screen checks that name against the caller and closes at once when they differ, and it
+                        // stores the user's answer under it, where the next request (made as this app) does not look.
+                        consent.putExtra(KEY_PACKAGE, app.getPackageName());
                         retryWhenBack(app, state, controller, account, type, names);
                         app.startActivity(consent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     } else {
