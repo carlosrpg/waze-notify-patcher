@@ -77,13 +77,14 @@ way ReVanced/Morphe builds of YouTube do (`tools/microg.py`, `rename_package.add
 - "Log in with Google": Waze takes the ID token through the sign-in routes microG serves, then gets the server auth
   code for its own server from microG through `AccountManager` (`MicrogAuth`), not Play services' authorization API:
   microG's authorization service fails for a renamed app (it looks `com.waze` up as installed). The first time,
-  microG asks you to allow Waze; the login then carries on by itself.
+  microG asks you to allow Waze; the login then carries on by itself. That screen is opened under the app's own id:
+  microG may name the app there as `com.waze`, checks the name against the caller and closes at once when they differ.
 - The manifest gets microG's spoof meta-data: Waze's original package (`com.waze`) and the SHA-1 of Waze's
   certificate, so microG asks Google for tokens as the real Waze. microG is added to `<queries>`; the push (c2dm)
   names move to microG's.
 
-On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases), add the Google account in its
-settings, then "Log in with Google" in Waze. `MICROG_SIGNATURE= bash patch.sh …` builds for Google Play services
+On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases; ReVanced GmsCore 0.3.13.2 works
+too), add the Google account in its settings, then "Log in with Google" in Waze. `MICROG_SIGNATURE= bash patch.sh …` builds for Google Play services
 instead. The patches are found by stable strings and fail the build loudly if a future Waze moves them.
 
 ## Cluster
