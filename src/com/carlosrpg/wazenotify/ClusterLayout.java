@@ -118,6 +118,23 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         return c != null && CLUSTER_ACTIVITY.equals(c.getName()) ? c.getSuperclass() : c;
     }
 
+    /** Waze's in-app navigation (side menu, search, ...) opens its screens in the fragment manager its navigation host
+     *  fragment registers as it is created (tools/cluster_activity.py routes it here): a host in a window on the cluster
+     *  leaves the one already registered (the centre window's), so those screens open where they can be touched. */
+    public static Object appNavHost(Object fragment, Object itsManager, Object registered) {
+        if (registered == null) return itsManager;
+        try {
+            Object activity = fragment.getClass().getMethod("getActivity").invoke(fragment);
+            if (activity instanceof Activity && displayId((Activity) activity) != Display.DEFAULT_DISPLAY) {
+                Log.i(TAG, "navigation host on the cluster: the centre window keeps the in-app screens");
+                return registered;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "navigation host check failed", t);
+        }
+        return itsManager;
+    }
+
     /** The kind of window [a] is: ClusterMainActivity counts as the MainActivity it extends. */
     private static Class<?> kind(Activity a) {
         Class<?> c = a.getClass();
