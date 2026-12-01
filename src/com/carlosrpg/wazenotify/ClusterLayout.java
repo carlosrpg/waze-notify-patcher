@@ -2,6 +2,11 @@ package com.carlosrpg.wazenotify;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -50,11 +55,16 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     static void install(Application application) {
         app = application;
         application.registerActivityLifecycleCallbacks(new ClusterLayout());
+        listenForQuickSettings(application);
     }
 
-    // ---- two windows: Waze's own moved to the cluster (the map), a second one on the centre display ---------------
-    // QuickSettings moves Waze's window to the cluster, then opens a second one on the centre display.
+    // ---- two windows: Waze's own on the centre display, ClusterMainActivity (the map) on the cluster -------------
+    // QuickSettings starts ClusterMainActivity (tools/cluster_activity.py) on the cluster as a document task of its own:
+    // Waze's own window, wherever it was started from, stays on the centre display.
 
+    static final String CLUSTER_ACTIVITY = "com.carlosrpg.wazenotify.ClusterMainActivity";
+    /** Sent by QuickSettings (package-targeted) to close Waze's window on the cluster: its bring-back. */
+    static final String ACTION_CLOSE_CLUSTER = "com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW";
     /** After the last centre window really closes, the cluster window waits this long, then closes too. */
     private static final long ORPHAN_MS = 2000;
 
@@ -65,6 +75,10 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final List<WeakReference<Activity>> WINDOWS = new ArrayList<>();
 
     @Override public void onActivityCreated(Activity a, Bundle b) {
+        if (displayId(a) != Display.DEFAULT_DISPLAY) {
+            // a new map window on the cluster replaces any older one there
+            for (Activity w : live(kind(a), false)) if (w != a) w.finish();
+        }
         WINDOWS.add(new WeakReference<>(a));
         attach(a);
     }
@@ -88,8 +102,8 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         if (a.isFinishing() && displayId(a) == Display.DEFAULT_DISPLAY) {
             MAIN.postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (!live(a.getClass(), true).isEmpty()) return;
-                    for (Activity w : live(a.getClass(), false)) {
+                    if (!live(kind(a), true).isEmpty()) return;
+                    for (Activity w : live(kind(a), false)) {
                         Log.i(TAG, "Waze closed on the centre display: closing its cluster window");
                         w.finish();
                     }
@@ -98,40 +112,48 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         }
     }
 
+    /** Koin's scope for an activity is named after its class (tools/cluster_activity.py routes it here): the cluster
+     *  window gets MainActivity's, where Waze's definitions are. */
+    public static Class<?> scopeClass(Class<?> c) {
+        return c != null && CLUSTER_ACTIVITY.equals(c.getName()) ? c.getSuperclass() : c;
+    }
+
+    /** The kind of window [a] is: ClusterMainActivity counts as the MainActivity it extends. */
+    private static Class<?> kind(Activity a) {
+        Class<?> c = a.getClass();
+        return CLUSTER_ACTIVITY.equals(c.getName()) ? c.getSuperclass() : c;
+    }
+
     /** Live, not finishing windows of [kind], on the centre display or (false) on another one. */
     private static List<Activity> live(Class<?> kind, boolean onCentre) {
         List<Activity> out = new ArrayList<>();
         for (WeakReference<Activity> ref : WINDOWS) {
             Activity w = ref.get();
-            if (w != null && w.getClass() == kind && !w.isFinishing() && !w.isDestroyed()
+            if (w != null && kind(w) == kind && !w.isFinishing() && !w.isDestroyed()
                     && (displayId(w) == Display.DEFAULT_DISPLAY) == onCentre) out.add(w);
         }
         return out;
     }
 
-    /** Tasks with a Waze window on the cluster (main thread only). */
-    private static final java.util.Set<Integer> CLUSTER_TASKS = new java.util.HashSet<>();
-
-    /** The window from the cluster came back to the centre display (a bring-back, or a launcher reopening Waze picked
-     *  its task) while the second Waze window is there too: two windows on one screen only stack. The second one
-     *  closes and this one stays: it is Waze's own task, the one a launcher and the next send to the cluster find
-     *  (the second window's task, opened as an extra one, is never reused). */
-    private static void closeIfDuplicate(final Activity back) {
-        if (otherCentreWindow(back) == null) return;
-        Log.i(TAG, "window back from the cluster next to the second one: closing the second");
-        MAIN.post(new Runnable() {
-            @Override public void run() {
-                if (back.isFinishing() || displayId(back) != Display.DEFAULT_DISPLAY) return;
-                Activity second = otherCentreWindow(back);
-                if (second != null) second.finish();
-            }
-        });
+    /** Closes every Waze window on the cluster (QuickSettings' bring-back). */
+    private static void closeClusterWindows() {
+        for (WeakReference<Activity> ref : new ArrayList<>(WINDOWS)) {
+            Activity w = ref.get();
+            if (w != null && !w.isFinishing() && displayId(w) != Display.DEFAULT_DISPLAY) w.finish();
+        }
     }
 
-    /** Another live window of [a]'s kind, in another task, on the centre display, or null. */
-    private static Activity otherCentreWindow(Activity a) {
-        for (Activity w : live(a.getClass(), true)) if (w.getTaskId() != a.getTaskId()) return w;
-        return null;
+    private static void listenForQuickSettings(Application application) {
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                Log.i(TAG, "QuickSettings: close the cluster window");
+                closeClusterWindows();
+            }
+        };
+        IntentFilter f = new IntentFilter(ACTION_CLOSE_CLUSTER);
+        // exported: QuickSettings is another app (the flag is required from Android 13 for this targetSdk)
+        if (Build.VERSION.SDK_INT >= 33) application.registerReceiver(r, f, Context.RECEIVER_EXPORTED);
+        else application.registerReceiver(r, f);
     }
 
     /** Waze opens its other screens (trip overview, settings, ...) over the activity resumed last. Hooked into Waze's
@@ -157,7 +179,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         if (!(manager instanceof Application.ActivityLifecycleCallbacks) || displayId(created) == Display.DEFAULT_DISPLAY) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
-                List<Activity> c = live(created.getClass(), true);
+                List<Activity> c = live(kind(created), true);
                 if (!c.isEmpty()) ((Application.ActivityLifecycleCallbacks) manager).onActivityCreated(c.get(0), null);
             }
         });
@@ -170,8 +192,8 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         if (!(manager instanceof Application.ActivityLifecycleCallbacks)) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
-                List<Activity> c = live(gone.getClass(), true);
-                if (c.isEmpty()) c = live(gone.getClass(), false);
+                List<Activity> c = live(kind(gone), true);
+                if (c.isEmpty()) c = live(kind(gone), false);
                 c.remove(gone);
                 if (!c.isEmpty()) ((Application.ActivityLifecycleCallbacks) manager).onActivityCreated(c.get(0), null);
             }
@@ -210,10 +232,6 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             boolean was = Boolean.TRUE.equals(root.getTag(R_ON_CLUSTER));
             root.setTag(R_ON_CLUSTER, cluster);
             trackMap(root, cluster);
-            // A move between displays recreates the activity (the density changes), so the task is what remembers it.
-            if (cluster) CLUSTER_TASKS.add(a.getTaskId());
-            else if (root.getDisplay() != null && root.getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY
-                    && CLUSTER_TASKS.remove(a.getTaskId())) closeIfDuplicate(a);
             View nav = navBox(root);
             View speed = byName(root, "Speedometer");   // holds the dial and the speed-limit sign
             if (cluster) {
