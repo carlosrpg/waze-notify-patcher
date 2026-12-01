@@ -93,6 +93,11 @@ instead. The patches are found by stable strings and fail the build loudly if a 
 cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north-west, and with the JConfig patches
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
+The car position and map viewport are decided per map, at the two native calls that carry the map id
+(`nativeSetUserLocationOffset`, `nativeUpdateMapBounds`), so a second Waze window on the centre display (which
+QuickSettings opens when it sends Waze to the cluster) keeps Waze's normal layout while the cluster keeps this one.
+Waze opens its other screens (trip overview, settings) over the activity resumed last; a hook in its activity
+manager (found by its `WazeActivityManager` log tag) keeps that the centre window while one is resumed there.
 
 Waze goes to the cluster and comes back through QuickSettings, or by opening it from the launcher; none of it
 needs adb.

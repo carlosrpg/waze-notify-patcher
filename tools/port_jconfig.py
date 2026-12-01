@@ -176,13 +176,6 @@ def keep_turn_box(port, out_dir):
             "->setNavBarExists(Z)V\n    const/4 v0, 0x1\n    return v0\n    :cond_1\n    const/4 v0, 0x0\n    return v0\n")
     port.edit_method(path, r"^public static applyClusterNavBarVisibility\(Landroid/view/View;\)Z$", lambda s, b: body,
                      "keep turn box on cluster")
-    # car marker height on the cluster: JConfig returns a fixed 0.8; ask ClusterLayout (tunable as car.y) instead
-    def car_y(sig, b):
-        assert "const v0, 0x3f4ccccd" in b, "JConfig's 0.8 car height not found"
-        return b.replace("const v0, 0x3f4ccccd    # 0.8f",
-                         "invoke-static {p2}, Lcom/carlosrpg/wazenotify/ClusterLayout;->jconfigCarY(F)F\n\n    move-result v0") \
-                .replace("const v0, 0x3f4ccccd", "invoke-static {p2}, Lcom/carlosrpg/wazenotify/ClusterLayout;->jconfigCarY(F)F\n\n    move-result v0")
-    port.edit_method(path, r"^public static applyUserLocationOffsetY\(Ljava/lang/String;FFZ\)F$", car_y, "car height via ClusterLayout")
 
 
 # ---------------------------------------------------------------- 2. hooks
@@ -358,61 +351,36 @@ def compose_hooks(port):
 
 
 def map_hooks(port):
+    """Car position and viewport on the cluster, decided per map by ClusterLayout (Waze may show a window on the
+    cluster and another on the centre display at once, each with its own native map). Both native calls that place
+    the car carry the map id; any map not on the cluster keeps Waze's own values."""
     d = port.dst
-    # user location offset right before the native call (mapId, x, y, animate)
+    CL = "Lcom/carlosrpg/wazenotify/ClusterLayout;"
     wm = find_class(d, "com/waze/map/WazeMapNativeManager.smali")
-    call = re.compile(r"^(\s*)invoke-direct \{(\w+), (\w+), (\w+), (\w+), (\w+)\}, Lcom/waze/map/WazeMapNativeManager;->nativeSetUserLocationOffset\(Ljava/lang/String;FFZ\)V$", re.M)
     t = port.text(wm)
+
+    # user location offset right before the native call (mapId, x, y, animate)
+    call = re.compile(r"^(\s*)invoke-direct \{(\w+), (\w+), (\w+), (\w+), (\w+)\}, Lcom/waze/map/WazeMapNativeManager;->nativeSetUserLocationOffset\(Ljava/lang/String;FFZ\)V$", re.M)
     def rep(c):
         ind, mgr, mid, x, y, a = c.groups()
         # also hand the map manager and map id to ClusterLayout, which re-applies the offset while on the cluster
-        return (f"{ind}invoke-static {{{mgr}, {mid}}}, Lcom/carlosrpg/wazenotify/ClusterLayout;->rememberMap(Ljava/lang/Object;Ljava/lang/String;)V\n"
-                f"{ind}invoke-static {{{mid}, {x}, {y}, {a}}}, {P}->applyUserLocationOffsetX(Ljava/lang/String;FFZ)F\n{ind}move-result {x}\n"
-                f"{ind}invoke-static {{{mid}, {x}, {y}, {a}}}, {P}->applyUserLocationOffsetY(Ljava/lang/String;FFZ)F\n{ind}move-result {y}\n" + c.group(0))
-    port.files[wm], n = call.subn(rep, t)
+        return (f"{ind}invoke-static {{{mgr}, {mid}}}, {CL}->rememberMap(Ljava/lang/Object;Ljava/lang/String;)V\n"
+                f"{ind}invoke-static {{{mid}, {x}, {y}, {a}}}, {CL}->offsetX(Ljava/lang/String;FFZ)F\n{ind}move-result {x}\n"
+                f"{ind}invoke-static {{{mid}, {x}, {y}, {a}}}, {CL}->offsetY(Ljava/lang/String;FFZ)F\n{ind}move-result {y}\n" + c.group(0))
+    t, n = call.subn(rep, t)
     port.count("user location offset (native)", n, 1)
 
-    # user location built from a PointF into MapBounds.PositionPercentage: adjust the PointF first
-    pt = re.compile(r"^(\s*)iget (\w+), (\w+), Landroid/graphics/PointF;->x:F\n(?=(?:\s*\.line \d+\n|\s*\n)*\s*invoke-virtual \{\w+, \2\}, Lcom/waze/jni/protos/map/MapBounds\$PositionPercentage\$Builder;->setXPercentage)", re.M)
-    total = 0
-    for p in smali_files(d, "com/waze/map"):
-        t = port.files.get(p) or open(p, encoding="utf-8").read()
-        if "PositionPercentage$Builder;->setXPercentage" not in t:
-            continue
-        def rp(c):
-            ind, _, src = c.group(1), c.group(2), c.group(3)
-            return (f"{ind}invoke-static {{{src}}}, {BR}->userLocation(Ljava/lang/Object;)Ljava/lang/Object;\n{ind}move-result-object {src}\n"
-                    f"{ind}check-cast {src}, Landroid/graphics/PointF;\n" + c.group(0))
-        new, n = pt.subn(rp, t)
-        if n:
-            port.files[p] = new
-            total += n
-    port.count("user location offset (PointF)", total, 1)
-
-    # map viewport (Rect, Rect) -> RelativeViewPort: width and offsetX
-    vp = find_class(d, "com/waze/map/canvas/a/a.smali")
-    def viewport(sig, body):
-        out, n = body, 0
-        for setter, fn in (("setWidth", "applyRelativeViewportWidth"), ("setOffsetX", "applyRelativeViewportOffsetX")):
-            m = re.search(r"^(\s*)invoke-virtual \{\w+, (\w+)\}, Lcom/waze/jni/protos/map/RelativeViewPort\$Builder;->" + setter + r"\(F\)", out, re.M)
-            assert m, f"viewport {setter} not found"
-            ind, r = m.group(1), m.group(2)
-            for reg in ("p1", "p2", r):
-                assert reg.startswith("p") or reg_num(reg) <= 15, "register too high for a short invoke"
-            ins = f"{ind}invoke-static {{p1, p2, {r}}}, {P}->{fn}(Landroid/graphics/Rect;Landroid/graphics/Rect;F)F\n{ind}move-result {r}\n"
-            out = out[:m.start()] + ins + out[m.start():]
-            n += 1
-        # Height and offsetY: on the cluster always the whole window. Waze otherwise sometimes leaves room for the
-        # ETA drawer and sometimes not, and car.y (a fraction of this viewport) then lands at two different heights.
-        for setter, fn in (("setHeight", "viewportHeight"), ("setOffsetY", "viewportOffsetY")):
-            m = re.search(r"^(\s*)invoke-virtual \{\w+, (\w+)\}, Lcom/waze/jni/protos/map/RelativeViewPort\$Builder;->" + setter + r"\(F\)", out, re.M)
-            assert m, f"viewport {setter} not found"
-            ind, r = m.group(1), m.group(2)
-            assert r.startswith("p") or reg_num(r) <= 15, "register too high for a short invoke"
-            ins = f"{ind}invoke-static {{{r}}}, Lcom/carlosrpg/wazenotify/ClusterLayout;->{fn}(F)F\n{ind}move-result {r}\n"
-            out = out[:m.start()] + ins + out[m.start():]
-        return out
-    port.edit_method(vp, r"^public final \w+\(Landroid/graphics/Rect;Landroid/graphics/Rect;\)Lcom/waze/jni/protos/map/RelativeViewPort;$", viewport, "viewport width + offset")
+    # map bounds (serialized MapBounds: viewport + car position) right before the native call (mapId, bytes)
+    bounds = re.compile(r"^(\s*)invoke-direct \{(\w+), (\w+), (\w+)\}, Lcom/waze/map/WazeMapNativeManager;->nativeUpdateMapBounds\(Ljava/lang/String;\[B\)V$", re.M)
+    def rep_bounds(c):
+        ind, _, mid, data = c.groups()
+        for reg in (mid, data):
+            assert reg.startswith("p") or reg_num(reg) <= 15, "register too high for a short invoke"
+        return (f"{ind}invoke-static {{{mid}, {data}}}, {CL}->bounds(Ljava/lang/String;[B)[B\n{ind}move-result-object {data}\n"
+                + c.group(0))
+    t, n = bounds.subn(rep_bounds, t)
+    port.count("map bounds (native)", n, 1)
+    port.files[wm] = t
 
 
 def app_and_nav_hooks(port):
@@ -434,6 +402,25 @@ def app_and_nav_hooks(port):
                      at_start(f"    invoke-static {{p1, p2, p3}}, {P}->onEtaMinutesChanged(Ljava/lang/String;Ljava/lang/String;I)V\n"), "eta minutes")
     port.edit_method(base, r"^protected final onEtaDistanceChangedJNI\(\[B\)V$",
                      at_start(f"    invoke-static {{p1}}, {BR}->etaDistance([B)V\n"), "eta distance")
+
+    # Waze opens its other screens (trip overview, settings, ...) over its "current" activity: the one resumed last.
+    # With a window on the cluster and one on the centre display, that must stay the centre one.
+    mgr = []
+    for p in smali_files(d):
+        with open(p, encoding="utf-8") as f:
+            t = f.read()
+        if '"WazeActivityManager"' in t and ".implements Landroid/app/Application$ActivityLifecycleCallbacks;" in t:
+            mgr.append(p)
+    assert len(mgr) == 1, f"Waze activity manager: {len(mgr)} classes"
+    port.edit_method(mgr[0], r"^public final onActivityResumed\(Landroid/app/Activity;\)V$",
+                     at_start("    invoke-static {p1}, Lcom/carlosrpg/wazenotify/ClusterLayout;->activeActivity"
+                              "(Landroid/app/Activity;)Landroid/app/Activity;\n    move-result-object p1\n"),
+                     "current activity stays on the centre display")
+    # It forgets its main activity when one is destroyed; with two windows the other one must take its place.
+    port.edit_method(mgr[0], r"^public final onActivityDestroyed\(Landroid/app/Activity;\)V$",
+                     at_start("    invoke-static {p0, p1}, Lcom/carlosrpg/wazenotify/ClusterLayout;->onWazeActivityDestroyed"
+                              "(Ljava/lang/Object;Landroid/app/Activity;)V\n"),
+                     "main activity survives a closed window")
 
 
 NOT_PORTED = [
