@@ -1,7 +1,6 @@
 package com.carlosrpg.wazenotify;
 
 import android.content.Context;
-import android.graphics.PointF;
 import android.util.Log;
 
 import java.lang.reflect.Method;
@@ -15,7 +14,7 @@ import java.lang.reflect.Method;
 public final class JconfigBridge {
     private static final String TAG = "WazeJconfig";
     private static final String PATCHES = "com.waze.patches.Patches";
-    private static Method locX, locY, etaDistance;
+    private static Method locX, etaDistance;
 
     private JconfigBridge() {}
 
@@ -30,22 +29,16 @@ public final class JconfigBridge {
         }
     }
 
-    /** The car marker's position (fractions of the map) just before Waze builds it: JConfig's offset rule applied. */
-    public static Object userLocation(Object point) {
-        if (!(point instanceof PointF)) return point;
+    /** Runs JConfig's car-offset rule for its side effects only: it refreshes state (MyCar, steering display) that
+     *  JConfig's other patches read. The value is decided per map by ClusterLayout. */
+    static void offsetX(String mapId, float x, float y, boolean animate) {
         try {
             if (locX == null) {
-                Class<?> p = Class.forName(PATCHES);
-                locX = p.getMethod("applyUserLocationOffsetX", String.class, float.class, float.class, boolean.class);
-                locY = p.getMethod("applyUserLocationOffsetY", String.class, float.class, float.class, boolean.class);
+                locX = Class.forName(PATCHES).getMethod("applyUserLocationOffsetX", String.class, float.class, float.class, boolean.class);
             }
-            PointF in = (PointF) point;
-            float x = (Float) locX.invoke(null, "bounds", in.x, in.y, false);
-            float y = (Float) locY.invoke(null, "bounds", x, in.y, false);
-            return new PointF(x, y);
+            locX.invoke(null, mapId, x, y, animate);
         } catch (Throwable t) {
             Log.w(TAG, "user location offset failed", t);
-            return point;
         }
     }
 

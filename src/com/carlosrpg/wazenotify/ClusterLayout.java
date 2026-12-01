@@ -12,8 +12,14 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Our part of Waze's instrument-cluster layout, on top of the ported JConfig patches (tools/port_jconfig.py), which
@@ -46,24 +52,104 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         application.registerActivityLifecycleCallbacks(new ClusterLayout());
     }
 
-    @Override public void onActivityCreated(Activity a, Bundle b) { attach(a); }
-    @Override public void onActivityResumed(Activity a) { attach(a); Updater.onResume(a); }
+    /** The Waze activity resumed on the centre display, while it stays resumed. */
+    private static WeakReference<Activity> centre = new WeakReference<>(null);
+
+    /** Every live Waze activity, to find a second window of the same kind. */
+    private static final List<WeakReference<Activity>> WINDOWS = new ArrayList<>();
+
+    @Override public void onActivityCreated(Activity a, Bundle b) {
+        WINDOWS.add(new WeakReference<>(a));
+        attach(a);
+    }
+    @Override public void onActivityResumed(Activity a) {
+        if (displayId(a) == Display.DEFAULT_DISPLAY) centre = new WeakReference<>(a);
+        attach(a);
+        Updater.onResume(a);
+    }
     @Override public void onActivityStarted(Activity a) {}
-    @Override public void onActivityPaused(Activity a) {}
+    @Override public void onActivityPaused(Activity a) { if (centre.get() == a) centre = new WeakReference<>(null); }
+
+    /** Waze opens its other screens (trip overview, settings, ...) over the activity resumed last. Hooked into Waze's
+     *  activity manager (tools/port_jconfig.py): a window resuming on the cluster while another is resumed on the
+     *  centre display reports the centre one, so those screens open where they can be touched. */
+    public static Activity activeActivity(Activity resumed) {
+        Activity c = centre.get();
+        return c != null && c != resumed && !c.isFinishing() && displayId(resumed) != Display.DEFAULT_DISPLAY ? c : resumed;
+    }
+
+    private static int displayId(Activity a) {
+        try {
+            return a.getWindowManager().getDefaultDisplay().getDisplayId();
+        } catch (Throwable t) {
+            return Display.DEFAULT_DISPLAY;
+        }
+    }
     @Override public void onActivityStopped(Activity a) {}
     @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
     @Override public void onActivityDestroyed(Activity a) {
+        for (Iterator<WeakReference<Activity>> it = WINDOWS.iterator(); it.hasNext(); ) {
+            Activity w = it.next().get();
+            if (w == null || w == a) it.remove();
+        }
         // closed while on the cluster: no window is left there, so the floating button goes too
         if (a.getWindow().getDecorView() == currentRoot) { currentRoot = null; clusterActive = false; }
     }
 
+    /** Tasks with a Waze window on the cluster (main thread only). */
+    private static final java.util.Set<Integer> CLUSTER_TASKS = new java.util.HashSet<>();
+
+    /** Another live window of [a]'s kind, in another task, on the centre display, or null. */
+    private static Activity otherCentreWindow(Activity a) {
+        for (WeakReference<Activity> ref : WINDOWS) {
+            Activity w = ref.get();
+            if (w != null && w.getTaskId() != a.getTaskId() && w.getClass() == a.getClass() && !w.isFinishing() && !w.isDestroyed()
+                    && displayId(w) == Display.DEFAULT_DISPLAY) return w;
+        }
+        return null;
+    }
+
+    /** The window from the cluster came back to the centre display (a bring-back, or a launcher reopening Waze picked
+     *  its task) while the second Waze window is there too: two windows on one screen only stack. The second one
+     *  closes and this one stays: it is Waze's own task, the one a launcher and the next send to the cluster find
+     *  (the second window's task, opened as an extra one, is never reused). */
+    private static void closeIfDuplicate(final Activity back) {
+        if (otherCentreWindow(back) == null) return;
+        Log.i(TAG, "window back from the cluster next to the second one: closing the second");
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (back.isFinishing() || displayId(back) != Display.DEFAULT_DISPLAY) return;
+                Activity second = otherCentreWindow(back);
+                if (second != null) second.finish();
+            }
+        });
+    }
+
+    /** Hooked at the start of Waze's activity manager's onActivityDestroyed (tools/port_jconfig.py), which then
+     *  forgets its main activity; with a second window alive, that one is handed to the manager as just created,
+     *  after the manager has run. */
+    public static void onWazeActivityDestroyed(final Object manager, final Activity gone) {
+        if (!(manager instanceof Application.ActivityLifecycleCallbacks)) return;
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                for (WeakReference<Activity> ref : WINDOWS) {
+                    Activity w = ref.get();
+                    if (w != null && w != gone && w.getClass() == gone.getClass() && !w.isFinishing() && !w.isDestroyed()) {
+                        ((Application.ActivityLifecycleCallbacks) manager).onActivityCreated(w, null);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
     /** One layout listener per window; it re-checks the display on every pass, so a move between displays is seen. */
-    private static void attach(Activity a) {
+    private static void attach(final Activity a) {
         try {
             final View root = a.getWindow().getDecorView();
             if (root.getTag(R_LISTENER) != null) return;
             ViewTreeObserver.OnGlobalLayoutListener l = new ViewTreeObserver.OnGlobalLayoutListener() {
-                @Override public void onGlobalLayout() { apply(root); }
+                @Override public void onGlobalLayout() { apply(a, root); }
             };
             root.setTag(R_LISTENER, l);
             root.getViewTreeObserver().addOnGlobalLayoutListener(l);
@@ -83,11 +169,16 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         return d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY && root.getWidth() > root.getHeight();
     }
 
-    private static void apply(View root) {
+    private static void apply(Activity a, View root) {
         try {
             boolean cluster = onCluster(root);
             boolean was = Boolean.TRUE.equals(root.getTag(R_ON_CLUSTER));
             root.setTag(R_ON_CLUSTER, cluster);
+            trackMap(root, cluster);
+            // A move between displays recreates the activity (the density changes), so the task is what remembers it.
+            if (cluster) CLUSTER_TASKS.add(a.getTaskId());
+            else if (root.getDisplay() != null && root.getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY
+                    && CLUSTER_TASKS.remove(a.getTaskId())) closeIfDuplicate(a);
             View nav = navBox(root);
             View speed = byName(root, "Speedometer");   // holds the dial and the speed-limit sign
             if (cluster) {
@@ -158,16 +249,97 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     public static boolean compactEtaVisible(boolean waze) { return !clusterActive && waze; }
 
     // ---- car marker -----------------------------------------------------------------------------------------
+    // Waze can show a window on the cluster and another on the centre display at once (QuickSettings opens a second
+    // one), each with its own native map. So the car position and viewport are decided per map, at the two native
+    // calls that carry the map id (tools/port_jconfig.py routes them here): a map whose window is on the cluster gets
+    // the whole window as viewport and the car at (car.x, car.y); any other map keeps Waze's own values.
 
-    // car.x / car.y are fractions of Waze's map viewport. Waze sometimes leaves room in it for the ETA drawer and
-    // sometimes not (it depends on how the window reached the cluster), which put the car at two different heights;
-    // tools/port_jconfig.py routes the viewport's height and offset here so on the cluster it is the whole window.
-    public static float viewportHeight(float waze) { return clusterActive ? 1f : waze; }
+    /** Map id -> whether its window is on the cluster; written on the main thread by each window's layout pass,
+     *  read from Waze's map threads. */
+    private static final Map<String, Boolean> CLUSTER_MAPS = new ConcurrentHashMap<>();
 
-    public static float viewportOffsetY(float waze) { return clusterActive ? 0f : waze; }
+    static boolean mapOnCluster(String mapId) { return mapId != null && Boolean.TRUE.equals(CLUSTER_MAPS.get(mapId)); }
 
-    /** JConfig's car-marker height on the cluster (tools/port_jconfig.py routes it here). */
-    public static float jconfigCarY(float jconfigValue) { return carYNow(); }
+    /** Records which display window [root]'s map is on. */
+    private static void trackMap(View root, boolean cluster) {
+        View map = byName(root, "wazeMapAndroidView");
+        String id = map == null ? null : mapIdOf(map);
+        if (id != null) CLUSTER_MAPS.put(id, cluster);
+    }
+
+    /** The id of the native map a map view draws: the mapId of the NativeMapTouchController the view holds. */
+    private static String mapIdOf(View map) {
+        for (Class<?> c = map.getClass(); c != null && c != View.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType().isPrimitive()) continue;
+                try {
+                    f.setAccessible(true);
+                    Object o = f.get(map);
+                    if (o == null || !"com.waze.map.NativeMapTouchController".equals(o.getClass().getName())) continue;
+                    Field id = o.getClass().getDeclaredField("mapId");
+                    id.setAccessible(true);
+                    return (String) id.get(o);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The car's x for map [mapId] (hooked before Waze's nativeSetUserLocationOffset). */
+    public static float offsetX(String mapId, float x, float y, boolean animate) {
+        JconfigBridge.offsetX(mapId, x, y, animate);   // JConfig's rule keeps its own state current; its value is not used
+        return mapOnCluster(mapId) ? carX : x;
+    }
+
+    /** The car's y for map [mapId] (hooked before Waze's nativeSetUserLocationOffset). */
+    public static float offsetY(String mapId, float x, float y, boolean animate) {
+        return mapOnCluster(mapId) ? carYNow() : y;
+    }
+
+    /** Map [mapId]'s serialized MapBounds (hooked before Waze's nativeUpdateMapBounds): on the cluster the whole
+     *  window is the viewport and the car sits at (car.x, car.y). Waze otherwise sometimes leaves room in the
+     *  viewport for the ETA drawer and sometimes not, which put the car at two different heights. */
+    public static byte[] bounds(String mapId, byte[] bytes) {
+        if (!mapOnCluster(mapId)) return bytes;
+        try {
+            Class<?> mb = Class.forName("com.waze.jni.protos.map.MapBounds");
+            Object b = builder(mb, mb.getMethod("parseFrom", byte[].class).invoke(null, (Object) bytes));
+            if ((Boolean) call(b, "hasViewPort")) {
+                Class<?> vp = Class.forName("com.waze.jni.protos.map.RelativeViewPort");
+                Object v = builder(vp, call(b, "getViewPort"));
+                for (String s : new String[] {"setWidth", "setHeight"}) v.getClass().getMethod(s, float.class).invoke(v, 1f);
+                for (String s : new String[] {"setOffsetX", "setOffsetY"}) v.getClass().getMethod(s, float.class).invoke(v, 0f);
+                set(b, "setViewPort", vp, call(v, "build"));
+            }
+            replacePosition(b, "ContinuouslyTrackUserLocation", "UserLocationPositionPercentage");
+            replacePosition(b, "FitCoordinate", "PositionPercentage");
+            return (byte[]) call(call(b, "build"), "toByteArray");
+        } catch (Throwable t) {
+            Log.w(TAG, "cluster map bounds failed", t);
+            return bytes;
+        }
+    }
+
+    /** In MapBounds builder [b], the sub-message [sub]'s position field [pos], when set, becomes (car.x, car.y). */
+    private static void replacePosition(Object b, String sub, String pos) throws Exception {
+        if (!(Boolean) call(b, "has" + sub)) return;
+        Object m = call(b, "get" + sub);
+        if (!(Boolean) call(m, "has" + pos)) return;
+        Class<?> pp = Class.forName("com.waze.jni.protos.map.MapBounds$PositionPercentage");
+        Object p = builder(pp, call(m, "get" + pos));
+        p.getClass().getMethod("setXPercentage", float.class).invoke(p, carX);
+        p.getClass().getMethod("setYPercentage", float.class).invoke(p, carYNow());
+        Object mb2 = builder(m.getClass(), m);
+        set(mb2, "set" + pos, pp, call(p, "build"));
+        set(b, "set" + sub, m.getClass(), call(mb2, "build"));
+    }
+
+    private static Object builder(Class<?> c, Object msg) throws Exception { return c.getMethod("newBuilder", c).invoke(null, msg); }
+
+    private static Object call(Object o, String name) throws Exception { return o.getClass().getMethod(name).invoke(o); }
+
+    private static void set(Object b, String name, Class<?> type, Object v) throws Exception { b.getClass().getMethod(name, type).invoke(b, v); }
 
     private static Field alertActive;
     /** car.y, or car.y.alert while JConfig's cluster alert is up (its ClusterAlertOverlay.sActive). */
@@ -192,8 +364,10 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static Method setOffset;
     private static boolean reanchoring;
 
-    /** Hooked before Waze's nativeSetUserLocationOffset (tools/port_jconfig.py): remember the map it addresses. */
+    /** Hooked before Waze's nativeSetUserLocationOffset (tools/port_jconfig.py): remember the map it addresses when
+     *  that map is on the cluster (a centre-display map must not be re-anchored). */
     public static void rememberMap(Object manager, String id) {
+        if (!mapOnCluster(id)) return;
         mapManager = manager;
         mapId = id;
     }
