@@ -93,11 +93,20 @@ instead. The patches are found by stable strings and fail the build loudly if a 
 cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north-west, and with the JConfig patches
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
-The car position and map viewport are decided per map, at the two native calls that carry the map id
-(`nativeSetUserLocationOffset`, `nativeUpdateMapBounds`), so a second Waze window on the centre display (which
-QuickSettings opens when it sends Waze to the cluster) keeps Waze's normal layout while the cluster keeps this one.
-Waze opens its other screens (trip overview, settings) over the activity resumed last; a hook in its activity
-manager (found by its `WazeActivityManager` log tag) keeps that the centre window while one is resumed there.
+
+Two windows at once: when QuickSettings sends Waze to the cluster it opens a second Waze window there, a task of
+its own, and Waze's own window stays on the centre display (it is the one a launcher and Waze's notifications open).
+- The car position and map viewport are decided per map, at the two native calls that carry the map id
+  (`nativeSetUserLocationOffset`, `nativeUpdateMapBounds`): the centre window keeps Waze's normal layout. A map new
+  on the cluster gets its last bounds re-sent once it is known to be there.
+- Waze's activity manager (found by its `WazeActivityManager` log tag) opens Waze's other screens (trip overview,
+  settings) over the activity resumed last and its dialogs over the last created main activity; hooks keep both on
+  the centre window.
+- A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
+  `com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Waze's last centre window closes, the
+  cluster window closes too.
+- "Use Waze here and not on your phone?" (the same account driving on a phone) is answered "use here" at once
+  (`SessionPrompt`), so it never blocks Waze.
 
 Waze goes to the cluster and comes back through QuickSettings, or by opening it from the launcher; none of it
 needs adb.
