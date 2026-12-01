@@ -93,11 +93,25 @@ instead. The patches are found by stable strings and fail the build loudly if a 
 cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north-west, and with the JConfig patches
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
-The car position and map viewport are decided per map, at the two native calls that carry the map id
-(`nativeSetUserLocationOffset`, `nativeUpdateMapBounds`), so a second Waze window on the centre display (which
-QuickSettings opens when it sends Waze to the cluster) keeps Waze's normal layout while the cluster keeps this one.
-Waze opens its other screens (trip overview, settings) over the activity resumed last; a hook in its activity
-manager (found by its `WazeActivityManager` log tag) keeps that the centre window while one is resumed there.
+
+Two windows at once: Waze's own window stays on the centre display, however it was started (launcher, dock,
+notification), and QuickSettings opens `ClusterMainActivity`, the map, on the cluster.
+- `tools/cluster_activity.py` adds it: a subclass of Waze's `MainActivity` (made non-final), declared by a copy of
+  MainActivity's manifest entry with a standard launch mode (`assemble.py`). MainActivity is singleTask, so a second
+  window started through it lands on Waze's own task and moves it; a class of its own, opened as a document task, is
+  matched only by itself. Koin names an activity's scope after its class, so its scope-qualifier helper (found by
+  shape) maps ClusterMainActivity to MainActivity; that class moves to the last dex, which has room for the call.
+- The car position and map viewport are decided per map, at the two native calls that carry the map id
+  (`nativeSetUserLocationOffset`, `nativeUpdateMapBounds`): the centre window keeps Waze's normal layout. A map new
+  on the cluster gets its last bounds re-sent once it is known to be there.
+- Waze's activity manager (found by its `WazeActivityManager` log tag) opens Waze's other screens (trip overview,
+  settings) over the activity resumed last and its dialogs over the last created main activity; hooks keep both on
+  the centre window.
+- A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
+  `com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Waze's last centre window closes, the
+  cluster window closes too.
+- "Use Waze here and not on your phone?" (the same account driving on a phone) is answered "use here" at once
+  (`SessionPrompt`), so it never blocks Waze.
 
 Waze goes to the cluster and comes back through QuickSettings, or by opening it from the launcher; none of it
 needs adb.
@@ -171,6 +185,7 @@ sub-text while navigating.
 - `tools/hook_oncreate.py` — inserts the onCreate call.
 - `jconfig/`, `tools/port_jconfig.py` — JConfig's cluster patch classes; ports them onto this Waze.
 - `tools/rename_package.py` — moves the application id.
+- `tools/cluster_activity.py` — adds the cluster window class (ClusterMainActivity).
 - `tools/assemble.py`, `tools/verify.py` — APK assembly and checks.
 - `tools/apkmirror.py`, `tools/merge_splits.py` — download the latest Waze; bundle to one APK.
 - `patch.sh` — the whole process.

@@ -14,7 +14,7 @@ import zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # run with python -I, which leaves it out
 import os
 
-from rename_package import add_microg, add_permission, rename_manifest, rename_table, set_version_name
+from rename_package import add_microg, add_permission, copy_activity, rename_manifest, rename_table, set_version_name
 
 
 def main(original, built, notifier_dex, out, package=None):
@@ -24,6 +24,8 @@ def main(original, built, notifier_dex, out, package=None):
     with zipfile.ZipFile(original) as src:
         # the updater (Updater.java) installs the next release itself
         manifest = add_permission(src.read("AndroidManifest.xml"), "android.permission.REQUEST_INSTALL_PACKAGES")
+        # the window QuickSettings opens on the cluster (tools/cluster_activity.py adds the class)
+        manifest = copy_activity(manifest, "com.waze.MainActivity", "com.carlosrpg.wazenotify.ClusterMainActivity")
         if os.environ.get("VERSION_NAME"):   # the full version patch.sh computed (Waze's + our build)
             manifest = set_version_name(manifest, os.environ["VERSION_NAME"])
             print(f"versionName {os.environ['VERSION_NAME']}")

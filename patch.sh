@@ -73,6 +73,9 @@ if [ -n "${JCONFIG:-}" ]; then
   "$PY" -I "$HERE/tools/port_jconfig.py" "$(w "$JC_DIR")" "$(w "$WORK/base")"
 fi
 
+echo "== 2d. the cluster window class (QuickSettings opens it on the instrument cluster)"
+"$PY" -I "$HERE/tools/cluster_activity.py" "$(w "$WORK/base")"
+
 if [ -n "$MICROG_SIGNATURE" ]; then
   echo "== 2c. microG instead of Google Play services"
   "$PY" -I "$HERE/tools/microg.py" "$(w "$WORK/base")"

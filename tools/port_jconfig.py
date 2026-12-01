@@ -416,11 +416,37 @@ def app_and_nav_hooks(port):
                      at_start("    invoke-static {p1}, Lcom/carlosrpg/wazenotify/ClusterLayout;->activeActivity"
                               "(Landroid/app/Activity;)Landroid/app/Activity;\n    move-result-object p1\n"),
                      "current activity stays on the centre display")
+    # It takes the last created activity as its main one; a window created on the cluster must leave the centre one.
+    port.edit_method(mgr[0], r"^public final onActivityCreated\(Landroid/app/Activity;Landroid/os/Bundle;\)V$",
+                     at_start("    invoke-static {p0, p1}, Lcom/carlosrpg/wazenotify/ClusterLayout;->onWazeActivityCreated"
+                              "(Ljava/lang/Object;Landroid/app/Activity;)V\n"),
+                     "main activity stays on the centre display")
     # It forgets its main activity when one is destroyed; with two windows the other one must take its place.
     port.edit_method(mgr[0], r"^public final onActivityDestroyed\(Landroid/app/Activity;\)V$",
                      at_start("    invoke-static {p0, p1}, Lcom/carlosrpg/wazenotify/ClusterLayout;->onWazeActivityDestroyed"
                               "(Ljava/lang/Object;Landroid/app/Activity;)V\n"),
                      "main activity survives a closed window")
+
+    # "Use Waze here and not on your phone?": answered "use here" at once (SessionPrompt). The prompt's view model is
+    # found by its constructor's parameter names (Kotlin keeps them for its null checks); its "use here" method is the
+    # public ()V one that does not shut Waze down.
+    vm = []
+    for p in smali_files(d):
+        with open(p, encoding="utf-8") as f:
+            t = f.read()
+        if all(f'"{n}"' in t for n in ("mainFlowController", "appSessionController", "shutdownController")):
+            vm.append((p, t))
+    assert len(vm) == 1, f"session prompt view model: {len(vm)} classes"
+    path, t = vm[0]
+    use = [m.group("sig") for m in METHOD.finditer(t)
+           if re.match(r"public final \w+\(\)V$", m.group("sig")) and "->shutDown()V" not in m.group("body")]
+    assert len(use) == 1, f"session prompt 'use here' method: {use}"
+    name = re.match(r"public final (\w+)\(", use[0]).group(1)
+    port.edit_method(path, r"^public final \w+\(Z[^)]*\)Lkotlinx/coroutines/[^;]+;$",
+                     at_start(f'    const-string v0, "{name}"\n'
+                              "    invoke-static {p0, v0}, Lcom/carlosrpg/wazenotify/SessionPrompt;->useHere"
+                              "(Ljava/lang/Object;Ljava/lang/String;)V\n"),
+                     "use Waze here, not on the phone")
 
 
 NOT_PORTED = [
