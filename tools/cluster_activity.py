@@ -34,7 +34,49 @@ def main(decoded):
         "    invoke-direct {p0}, Lcom/waze/MainActivity;-><init>()V\n\n    return-void\n.end method\n")
     print(f"ClusterMainActivity added next to {os.path.relpath(path, decoded)} (made non-final)")
     koin_scope(decoded)
+    app_nav_host(decoded)
     return 0
+
+
+# Waze's in-app navigation (side menu, search, ...) opens its screens in one fragment manager, kept in a static field
+# that each window's navigation host fragment overwrites with its own as it is created: the cluster window, created
+# after Waze's own, would take it. The host fragment (found by its "MobileCoordinatorCreator" scope name) registers the
+# manager ClusterLayout.appNavHost returns: the one already registered when the fragment is in a cluster window.
+APP_NAV_PREV = re.compile(r"^\s*invoke-static \{\}, (L[^;]+;)->(\w+)\(\)(L[^;]+;)\n(?:\s*(?:\.line \d+)?\n)*\s*move-result-object (\w+)\n", re.M)
+APP_NAV_HOST = "Lcom/carlosrpg/wazenotify/ClusterLayout;->appNavHost(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+
+
+def app_nav_host(decoded):
+    hits = []
+    for p in glob.glob(os.path.join(decoded, "smali*", "com", "waze", "**", "*.smali"), recursive=True):
+        text = open(p, encoding="utf-8").read()
+        if '"MobileCoordinatorCreator"' not in text:
+            continue
+        m = re.search(r"^\.method public final onCreate\(Landroid/os/Bundle;\)V\n(.*?)^\.end method", text, re.M | re.S)
+        if not m:
+            continue
+        prev = APP_NAV_PREV.search(m.group(1))
+        if not prev:
+            continue
+        holder, fm_type, prev_reg = prev.group(1), prev.group(3), prev.group(4)
+        reg = re.search(r"^(\s*)invoke-static \{(\w+)\}, " + re.escape(holder) + r"->\w+\(" + re.escape(fm_type) + r"\)V$",
+                        m.group(1), re.M)
+        if reg:
+            hits.append((p, m, reg, prev_reg, fm_type))
+    assert len(hits) == 1, f"app navigation host fragment: {len(hits)} candidates"
+    p, m, reg, prev_reg, fm_type = hits[0]
+    text = open(p, encoding="utf-8").read()
+    if APP_NAV_HOST in m.group(0):
+        return
+    ind, fm = reg.group(1), reg.group(2)
+    for r in (fm, prev_reg):
+        assert r.startswith("p") or int(r[1:]) <= 15, "register too high for a short invoke"
+    ins = (f"{ind}invoke-static {{p0, {fm}, {prev_reg}}}, {APP_NAV_HOST}\n{ind}move-result-object {fm}\n"
+           f"{ind}check-cast {fm}, {fm_type}\n")
+    body = m.group(1)[:reg.start()] + ins + m.group(1)[reg.start():]
+    text = text[:m.start(1)] + body + text[m.end(1):]
+    open(p, "w", encoding="utf-8", newline="\n").write(text)
+    print(f"app navigation host: a cluster window keeps the centre one's ({os.path.relpath(p, decoded)})")
 
 
 # Koin (dependency injection) names an activity's scope after its class, and Waze's definitions are declared for
