@@ -6,16 +6,21 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Spanned;
+import android.text.style.ImageSpan;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -29,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Our part of Waze's instrument-cluster layout, on top of the ported JConfig patches (tools/port_jconfig.py), which
  * own the rest (ETA box, alert overlay, phone UI). When a Waze window is on a landscape display other than the
- * default one (the cluster), only a central ellipse of it is visible; there this shrinks Waze's turn-by-turn box and
- * moves it to the ellipse's north-west, puts the car marker just above the ETA box and moves Waze's speedometer
+ * default one (the cluster), only a central ellipse of it is visible; there this shrinks Waze's turn-by-turn box (at
+ * most navMaxWidth wide) and moves it to the ellipse's north-west, puts the car marker just above the ETA box and moves Waze's speedometer
  * (with its speed-limit sign) to the car's right. Back on the centre display the turn box and speedometer are restored.
  *
  * Positions are fractions of the cluster window, matched to the car's 1920x720 cluster.
@@ -39,6 +44,8 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final String TAG = "WazeCluster";
 
     private static final float navX = 0.4f, navTop = 0.3f, navScale = 0.8f;
+    // the widest the turn box shows, in px: a little narrower than the ETA box (560, Patches.applyClusterEtaSheetShape)
+    private static final float navMaxWidth = 500f;
     // car marker (JConfig's own height is 0.8; lower = higher on screen). The alert state has its own height (car.y.alert),
     // kept from when Waze's ETA changed shape during alerts. car.y puts the car where the speedometer sits, just
     // above the ETA box (emulator cluster at the car's 1920x720); speed.dx then moves the speedometer right, clear of it.
@@ -291,7 +298,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
             if (cluster) {
                 currentRoot = root;
                 clusterActive = true;
-                if (nav != null) placeNav(root, nav);
+                if (nav != null) { placeNav(root, nav); fitNavContent(root); }
                 if (speed != null) {
                     // the shifted view leaves its (dial-sized) parents, which would clip it
                     for (ViewParent p = speed.getParent(); p instanceof ViewGroup && p != root; p = p.getParent()) {
@@ -320,6 +327,88 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static View navBox(View root) {
         View lane = byName(root, "laneGuidanceView");
         return lane != null && lane.getParent() instanceof View ? (View) lane.getParent() : null;
+    }
+
+    private static Method localView, consume, widthIn, then;
+    private static Object modifiers;
+    private static boolean capFailed;
+
+    /** The turn box's Compose modifier, as Waze hands it to the AndroidView holding the box (tools/cluster_activity.py
+     *  routes it here). In a window on the cluster the box's width is capped so that, after navScale, it shows no wider
+     *  than navMaxWidth: a long street wraps instead of widening it. Elsewhere it is Waze's own modifier. */
+    public static Object navBoxModifier(Object modifier, Object update, Object composer) {
+        if (capFailed) return modifier;
+        try {
+            if (localView == null) {
+                Class<?> mod = Class.forName("androidx.compose.ui.Modifier");
+                for (Method m : Class.forName("androidx.compose.foundation.layout.SizeKt").getMethods()) {
+                    Class<?>[] t = m.getParameterTypes();
+                    if (m.getName().startsWith("widthIn-") && t.length == 3 && t[0] == mod && t[1] == float.class && t[2] == float.class) widthIn = m;
+                }
+                if (widthIn == null) throw new NoSuchMethodException("SizeKt.widthIn");
+                then = mod.getMethod("then", mod);
+                modifiers = mod.getField("Companion").get(null);
+                consume = Class.forName("androidx.compose.runtime.Composer")
+                        .getMethod("consume", Class.forName("androidx.compose.runtime.CompositionLocal"));
+                localView = Class.forName("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt").getMethod("getLocalView");
+            }
+            View view = (View) consume.invoke(composer, localView.invoke(null));
+            Display d = view.getDisplay();
+            DisplayMetrics dm = view.getResources().getDisplayMetrics();
+            if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY || dm.widthPixels <= dm.heightPixels) return modifier;
+            // ahead of Waze's fillMaxWidth: the box still fills its column, up to the cap (min width left unspecified)
+            Object cap = widthIn.invoke(null, modifiers, Float.NaN, navMaxWidth / navScale / dm.density);
+            return then.invoke(cap, modifier);
+        } catch (Throwable t) {
+            capFailed = true;
+            Log.w(TAG, "turn box width cap failed; the box keeps Waze's width", t);
+            return modifier;
+        }
+    }
+
+    /** In the capped box, the street lines wrap to a second line (Waze keeps one in its compact layout). Images stay
+     *  on one line by shrinking together: the road shields inside a street line when they alone are wider than the
+     *  line, and the road signs beside the distance, which Waze sizes once and cuts off when they do not fit. Waze's
+     *  lane icons already shrink to the box's width. */
+    private static void fitNavContent(View root) {
+        for (String name : new String[] {"navBarStreetLine", "navBarTowardStreetLine"}) {
+            View v = byName(root, name);
+            if (!(v instanceof TextView)) continue;
+            TextView line = (TextView) v;
+            if (line.getMaxLines() < 2) line.setMaxLines(2);
+            CharSequence text = line.getText();
+            int room = line.getWidth() - line.getTotalPaddingLeft() - line.getTotalPaddingRight();
+            if (!(text instanceof Spanned) || room <= 0) continue;
+            ImageSpan[] shields = ((Spanned) text).getSpans(0, text.length(), ImageSpan.class);
+            int need = 0;
+            for (ImageSpan s : shields) need += s.getDrawable().getBounds().width();
+            if (need <= room) continue;
+            for (ImageSpan s : shields) {
+                Rect b = s.getDrawable().getBounds();
+                s.getDrawable().setBounds(0, 0, b.width() * room / need, b.height() * room / need);
+            }
+            line.setText(text);   // measured again with the smaller shields
+        }
+        View v = byName(root, "navBarExitSignsLayout");
+        if (!(v instanceof ViewGroup) || v.getWidth() == 0) return;
+        ViewGroup signs = (ViewGroup) v;
+        int need = signs.getPaddingLeft() + signs.getPaddingRight();
+        for (int i = 0; i < signs.getChildCount(); i++) {
+            ViewGroup.LayoutParams lp = signs.getChildAt(i).getLayoutParams();
+            if (lp.width <= 0 || lp.height <= 0 || !(lp instanceof ViewGroup.MarginLayoutParams)) return;   // not Waze's fixed-size signs
+            need += lp.width + ((ViewGroup.MarginLayoutParams) lp).leftMargin + ((ViewGroup.MarginLayoutParams) lp).rightMargin;
+        }
+        if (need <= signs.getWidth()) return;
+        float f = (float) signs.getWidth() / need;
+        for (int i = 0; i < signs.getChildCount(); i++) {
+            View c = signs.getChildAt(i);
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) c.getLayoutParams();
+            lp.width = (int) (lp.width * f);
+            lp.height = (int) (lp.height * f);
+            lp.leftMargin = (int) (lp.leftMargin * f);
+            lp.rightMargin = (int) (lp.rightMargin * f);
+            c.setLayoutParams(lp);
+        }
     }
 
     private static View byName(View root, String idName) {

@@ -36,6 +36,7 @@ def main(decoded):
     koin_scope(decoded)
     app_nav_host(decoded)
     alert_callbacks(decoded)
+    nav_box_width(decoded)
     return 0
 
 
@@ -71,6 +72,38 @@ def alert_callbacks(decoded):
     assert n == 1, f"popup state holder flag getter: {n}"
     open(p, "w", encoding="utf-8", newline="\n").write(text)
     print(f"alert callbacks: the cluster window's popups never start an alert's sound ({os.path.relpath(p, decoded)})")
+
+
+
+# Waze's turn box is a View that the NavigationInstructionsBar composable puts in an AndroidView filling its column;
+# on the cluster that column is wider than the box should show. The AndroidView's modifier passes through
+# ClusterLayout.navBoxModifier, which caps the width in a window on the cluster.
+NAV_BAR_TRACE = "NavigationInstructionsBar (NavigationInstructionsBar.kt"
+ANDROID_VIEW = re.compile(r"^([ \t]*)invoke-static/range \{v(\d+) \.\. v\d+\}, Landroidx/compose/ui/viewinterop/AndroidView_androidKt;"
+                          r"->AndroidView\(L[^;]+;Landroidx/compose/ui/Modifier;L[^;]+;Landroidx/compose/runtime/Composer;II\)V$", re.M)
+NAV_BOX = "Lcom/carlosrpg/wazenotify/ClusterLayout;->navBoxModifier(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+
+
+def nav_box_width(decoded):
+    hits = []
+    for p in glob.glob(os.path.join(decoded, "smali*", "com", "waze", "main_screen", "**", "*.smali"), recursive=True):
+        text = open(p, encoding="utf-8").read()
+        if NAV_BAR_TRACE in text:
+            hits += [(p, text, m) for m in re.finditer(r"^\.method .*?^\.end method", text, re.M | re.S) if NAV_BAR_TRACE in m.group(0)]
+    assert len(hits) == 1, f"NavigationInstructionsBar composable: {len(hits)} methods"
+    p, text, m = hits[0]
+    if NAV_BOX in m.group(0):
+        return
+    calls = list(ANDROID_VIEW.finditer(m.group(0)))
+    assert len(calls) == 1, f"NavigationInstructionsBar AndroidView calls: {len(calls)}"
+    c = calls[0]
+    ind, mod = c.group(1), int(c.group(2)) + 1   # the call's registers: factory, modifier, update, composer, ...
+    ins = (f"{ind}invoke-static/range {{v{mod} .. v{mod + 2}}}, {NAV_BOX}\n{ind}move-result-object v{mod}\n"
+           f"{ind}check-cast v{mod}, Landroidx/compose/ui/Modifier;\n\n")
+    at = m.start() + c.start()
+    text = text[:at] + ins + text[at:]
+    open(p, "w", encoding="utf-8", newline="\n").write(text)
+    print(f"turn box: width capped on the cluster ({os.path.relpath(p, decoded)})")
 
 
 # Waze's in-app navigation (side menu, search, ...) opens its screens in one fragment manager, kept in a static field
