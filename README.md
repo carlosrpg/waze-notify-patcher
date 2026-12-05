@@ -7,6 +7,12 @@ the distance to the next turn as the title, the road as the text, the ETA and re
 Waze's own manoeuvre arrow as the large icon (with the roundabout exit number on it, as in Waze's turn box) and,
 when Waze shows lane guidance, the lanes as the big picture (`EXTRA_PICTURE`: one cell per lane, white on
 transparent for dark surfaces: the lanes to take solid on a soft highlight, the others faint). Category `navigation`, ongoing, ≤ 1 update/second.
+The turn also comes as data in the notification's extras, each left out when Waze has not sent it:
+`com.carlosrpg.wazenotify.MANEUVER` (String, the instruction enum's constant name, e.g. `TURN_LEFT`,
+`ROUNDABOUT_EXIT_RIGHT`), `…TURN_METERS` (int, metres to the turn), `…REMAINING_METERS` (int, metres to the
+destination) and `…STREET` (String, the road the turn leads onto; never the manoeuvre prompt).
+Its one action, "Exit navigation" (QuickSettings' end-trip button), ends the route the way Waze's own stop button does
+(`NativeManager.stopNavigation()` on Waze's native thread), through a broadcast only the notification can send.
 
 When there is no road name the text is the manoeuvre in **Waze's in-app language**: the notifier asks Waze's own
 translator (`NativeManager.langGetIntNTV`) for its `DisplayStrings` prompt (`CUSTOM_PROMPT_TURN_LEFT`,
@@ -107,6 +113,10 @@ notification), and QuickSettings opens `ClusterMainActivity`, the map, on the cl
 - Waze's activity manager (found by its `WazeActivityManager` log tag) opens Waze's other screens (trip overview,
   settings) over the activity resumed last and its dialogs over the last created main activity; hooks keep both on
   the centre window.
+- Each alert is announced once. Each window's main screen has its own popup state holder, and every holder with
+  callbacks on tells a shown alert so, which starts its sound in Waze's native code. The cluster window's holder (found
+  by its `callbacksEnabled=` log line) keeps them off while a centre window lives, the way Waze turns the phone's off
+  while a car screen shows.
 - A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
   `com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Waze's last centre window closes, the
   cluster window closes too.

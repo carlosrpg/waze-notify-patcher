@@ -135,6 +135,43 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         return itsManager;
     }
 
+    /** Each window's main screen has its own popup state holder, and every holder with callbacks enabled tells a shown
+     *  alert so, which starts the alert's sound: with two windows each alert was announced twice. Waze itself turns a
+     *  holder's callbacks off on the phone while a car screen shows. tools/cluster_activity.py routes the holder's
+     *  flag here: off for the cluster window's holder while a centre window lives, so the centre one announces. */
+    public static boolean alertCallbacks(Object holder, boolean enabled) {
+        if (!enabled) return false;
+        try {
+            for (WeakReference<Activity> ref : WINDOWS) {
+                Activity w = ref.get();
+                if (w != null && CLUSTER_ACTIVITY.equals(w.getClass().getName()) && !live(kind(w), true).isEmpty()
+                        && holds(w, holder)) return false;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "alert callbacks check failed", t);
+        }
+        return enabled;
+    }
+
+    /** Whether a ViewModel of [a] (its main screen's) holds [o] in a field. */
+    private static boolean holds(Activity a, Object o) throws Exception {
+        Object store = a.getClass().getMethod("getViewModelStore").invoke(a);
+        for (Field f : store.getClass().getDeclaredFields()) {
+            if (!Map.class.isAssignableFrom(f.getType())) continue;
+            f.setAccessible(true);
+            for (Object vm : ((Map<?, ?>) f.get(store)).values()) {
+                for (Class<?> c = vm.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field g : c.getDeclaredFields()) {
+                        if (g.getType().isPrimitive()) continue;
+                        g.setAccessible(true);
+                        if (g.get(vm) == o) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     /** The kind of window [a] is: ClusterMainActivity counts as the MainActivity it extends. */
     private static Class<?> kind(Activity a) {
         Class<?> c = a.getClass();
