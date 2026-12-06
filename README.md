@@ -7,6 +7,12 @@ the distance to the next turn as the title, the road as the text, the ETA and re
 Waze's own manoeuvre arrow as the large icon (with the roundabout exit number on it, as in Waze's turn box) and,
 when Waze shows lane guidance, the lanes as the big picture (`EXTRA_PICTURE`: one cell per lane, white on
 transparent for dark surfaces: the lanes to take solid on a soft highlight, the others faint). Category `navigation`, ongoing, ≤ 1 update/second.
+The turn also comes as data in the notification's extras, each left out when Waze has not sent it:
+`com.carlosrpg.wazenotify.MANEUVER` (String, the instruction enum's constant name, e.g. `TURN_LEFT`,
+`ROUNDABOUT_EXIT_RIGHT`), `…TURN_METERS` (int, metres to the turn), `…REMAINING_METERS` (int, metres to the
+destination) and `…STREET` (String, the road the turn leads onto; never the manoeuvre prompt).
+Its one action, "Exit navigation" (QuickSettings' end-trip button), ends the route the way Waze's own stop button does
+(`NativeManager.stopNavigation()` on Waze's native thread), through a broadcast only the notification can send.
 
 When there is no road name the text is the manoeuvre in **Waze's in-app language**: the notifier asks Waze's own
 translator (`NativeManager.langGetIntNTV`) for its `DisplayStrings` prompt (`CUSTOM_PROMPT_TURN_LEFT`,
@@ -87,12 +93,34 @@ On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases; 
 too), add the Google account in its settings, then "Log in with Google" in Waze. `MICROG_SIGNATURE= bash patch.sh …` builds for Google Play services
 instead. The patches are found by stable strings and fail the build loudly if a future Waze moves them.
 
+## CI's copy of Waze
+
+CI downloads the latest stable Waze from APKMirror, which often refuses scripted requests (HTTP 403). The build then
+uses the copy in this repository's `waze-input` release: the unmodified APK with its splits merged, a prerelease so
+the app's update check never sees it.
+
+`tools/waze_input.sh` keeps that copy current, and the pre-push hook runs it before every push. Enable the hook once
+per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+When APKMirror refuses the script too, the hook only warns. Download the new version's arm64-v8a bundle in a browser
+and run `bash tools/waze_input.sh <downloaded file>`.
+
 ## Cluster
 
 `ClusterLayout` acts when a Waze window is on a landscape display other than the main one (the instrument
 cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north-west, and with the JConfig patches
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
+
+The turn box shows at most 400 px wide (the ETA box is 560). Waze puts the box in an `AndroidView` that fills its column, and
+on the cluster that column is sometimes wider. `tools/cluster_activity.py` routes the `AndroidView`'s modifier through
+`ClusterLayout.navBoxModifier`, which adds a width cap in a window on the cluster. Inside the capped box, the street
+wraps to a second line, road shields and signs shrink together to stay on one line, and Waze's lane icons shrink to fit as
+they already do.
 
 Two windows at once: Waze's own window stays on the centre display, however it was started (launcher, dock,
 notification), and QuickSettings opens `ClusterMainActivity`, the map, on the cluster.
@@ -107,6 +135,10 @@ notification), and QuickSettings opens `ClusterMainActivity`, the map, on the cl
 - Waze's activity manager (found by its `WazeActivityManager` log tag) opens Waze's other screens (trip overview,
   settings) over the activity resumed last and its dialogs over the last created main activity; hooks keep both on
   the centre window.
+- Each alert is announced once. Each window's main screen has its own popup state holder, and every holder with
+  callbacks on tells a shown alert so, which starts its sound in Waze's native code. The cluster window's holder (found
+  by its `callbacksEnabled=` log line) keeps them off while a centre window lives, the way Waze turns the phone's off
+  while a car screen shows.
 - A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
   `com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Waze's last centre window closes, the
   cluster window closes too.

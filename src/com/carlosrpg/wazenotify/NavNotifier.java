@@ -5,13 +5,18 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -23,6 +28,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Posts Waze's turn-by-turn state as a standard navigation notification (category navigation, distance as title,
@@ -42,6 +48,10 @@ public final class NavNotifier {
     private static final int NOTIFICATION_ID = 0x5A7E;
     private static final long MIN_INTERVAL_MS = 1000;
     private static final int ICON_PX = 128;
+    /** The notification's "Exit navigation" action (QuickSettings' end-trip button finds it by its title). */
+    private static final String ACTION_STOP = "com.carlosrpg.wazenotify.STOP_NAVIGATION";
+    /** Only our own PendingIntent carries it: before Android 13 a runtime receiver is open to every app. */
+    private static final String STOP_TOKEN = UUID.randomUUID().toString();
 
     private final Application app;
     private final NotificationManager nm;
@@ -82,6 +92,7 @@ public final class NavNotifier {
     public static void install(final Application app) {
         try {
             ClusterLayout.install(app);
+            listenForStop(app);
             final NavNotifier n = new NavNotifier(app);
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Navigation instructions", NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
@@ -104,6 +115,35 @@ public final class NavNotifier {
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
         }
+    }
+
+    /** Ends the route the way Waze's own stop button does: NativeManager.stopNavigation() on Waze's native thread. */
+    private static void listenForStop(Application app) {
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (!STOP_TOKEN.equals(intent.getStringExtra("token"))) return;
+                try {
+                    Class<?> nm = Class.forName("com.waze.NativeManager");
+                    final Object instance = nm.getMethod("getInstance").invoke(null);
+                    final Method stop = nm.getMethod("stopNavigation");
+                    nm.getMethod("runNativeTask", Runnable.class).invoke(null, new Runnable() {
+                        @Override public void run() {
+                            try {
+                                stop.invoke(instance);
+                                Log.i(TAG, "navigation stopped from the notification");
+                            } catch (Throwable t) {
+                                Log.w(TAG, "stopNavigation failed", t);
+                            }
+                        }
+                    });
+                } catch (Throwable t) {
+                    Log.w(TAG, "exit navigation: Waze's stop call not found", t);
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter(ACTION_STOP);
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);
+        else app.registerReceiver(r, f);
     }
 
     /** Reflectively get the manager singleton, build a proxy listener, and add it. */
@@ -251,10 +291,11 @@ public final class NavNotifier {
         // Clean separate fields so QuickSettings owns the layout: distance (title), road (text),
         // ETA + remaining distance (subText), arrow (large icon), lanes (big picture).
         String instr = instruction;
-        String title = NavText.distance(distMeters);
-        String street = nextStreet;
+        int dist = distMeters, remaining = readRemaining();
+        String title = NavText.distance(dist);
+        String street = nextStreet.trim();
         String text = NavText.instruction(instr, street,
-                street.trim().isEmpty() ? translate(NavText.promptKey(instr, exit)) : null);
+                street.isEmpty() ? translate(NavText.promptKey(instr, exit)) : null);
         if (title.isEmpty() && text.isEmpty()) return;
 
         Notification.Builder b = new Notification.Builder(app, CHANNEL)
@@ -266,8 +307,13 @@ public final class NavNotifier {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC);
-        String sub = NavText.join(NavText.eta(etaMinutes), NavText.remaining(readRemaining()));
+        String sub = NavText.join(NavText.eta(etaMinutes), NavText.remaining(remaining));
         if (!sub.isEmpty()) b.setSubText(sub);
+        // The turn as data too (QuickSettings draws its own HUD from it); a key is left out when Waze has not sent it.
+        if (!instr.isEmpty()) b.getExtras().putString("com.carlosrpg.wazenotify.MANEUVER", instr);
+        if (dist > 0) b.getExtras().putInt("com.carlosrpg.wazenotify.TURN_METERS", dist);
+        if (remaining > 0) b.getExtras().putInt("com.carlosrpg.wazenotify.REMAINING_METERS", remaining);
+        if (!street.isEmpty()) b.getExtras().putString("com.carlosrpg.wazenotify.STREET", street);
         Bitmap arrow = arrow(NavText.drawableFor(instr), NavText.exitLabel(instr, exit));
         if (arrow != null) b.setLargeIcon(arrow);
         Bitmap lanePic = lanesBitmap();
@@ -277,6 +323,10 @@ public final class NavNotifier {
             b.setContentIntent(PendingIntent.getActivity(app, 0, launch,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
+        Intent stop = new Intent(ACTION_STOP).setPackage(app.getPackageName()).putExtra("token", STOP_TOKEN);
+        b.addAction(new Notification.Action.Builder(
+                Icon.createWithResource("android", android.R.drawable.ic_menu_close_clear_cancel), "Exit navigation",
+                PendingIntent.getBroadcast(app, 0, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         // Lets you confirm the fields on the car (where real navigation runs): adb logcat -s WazeNavNotifier
         Log.i(TAG, "nav title='" + title + "' text='" + text + "' sub='" + sub + "' lanes=" + (lanePic != null));
         nm.notify(NOTIFICATION_ID, b.build());
