@@ -43,9 +43,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClusterLayout implements Application.ActivityLifecycleCallbacks {
     private static final String TAG = "WazeCluster";
 
-    private static final float navX = 0.4f, navTop = 0.3f, navScale = 0.8f;
+    // navX: the box's centre; 708 of the cluster's 1920 px puts the capped box at 508..908
+    private static final float navX = 708f / 1920f, navTop = 0.3f, navScale = 0.8f;
     // the widest the turn box shows, in px: a little narrower than the ETA box (560, Patches.applyClusterEtaSheetShape)
-    private static final float navMaxWidth = 500f;
+    private static final float navMaxWidth = 400f;
     // car marker (JConfig's own height is 0.8; lower = higher on screen). The alert state has its own height (car.y.alert),
     // kept from when Waze's ETA changed shape during alerts. car.y puts the car where the speedometer sits, just
     // above the ETA box (emulator cluster at the car's 1920x720); speed.dx then moves the speedometer right, clear of it.

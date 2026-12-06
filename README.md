@@ -100,7 +100,7 @@ cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
 
-The turn box shows at most 500 px wide (the ETA box is 560). Waze puts the box in an `AndroidView` that fills its column, and
+The turn box shows at most 400 px wide (the ETA box is 560). Waze puts the box in an `AndroidView` that fills its column, and
 on the cluster that column is sometimes wider. `tools/cluster_activity.py` routes the `AndroidView`'s modifier through
 `ClusterLayout.navBoxModifier`, which adds a width cap in a window on the cluster. Inside the capped box, the street
 wraps to a second line, road shields and signs shrink together to stay on one line, and Waze's lane icons shrink to fit as
