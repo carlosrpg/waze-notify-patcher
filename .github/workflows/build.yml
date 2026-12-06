@@ -26,13 +26,10 @@ jobs:
     env:
       RELEASE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
       APKTOOL_VERSION: 3.0.3
-      APKMD_VERSION: 2.0.11
-      APKMD_SHA256: 408c31e0ff8dc3f15a3cb1e8c199de465f4db272ef5a7d30cf82e36a865f13b9
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the whole history: the build number is main's commit count
-          persist-credentials: false   # no token left on disk for the downloaded tool to read
 
       - name: Build number
         # Every commit on main counts one up, so each main build has its own full version "<Waze>-build<N>".
@@ -61,15 +58,7 @@ jobs:
         id: waze
         run: |
           set -o pipefail   # a failed download stops here, not in the next step
-          # apkmd (github.com/tanishqmanuja/apkmirror-downloader, pinned by hash) fetches the file; our own script
-          # merges it, and downloads it itself when apkmd fails.
-          FILE=
-          mkdir -p "$RUNNER_TEMP/apkmd"
-          if curl -fsSL -o "$RUNNER_TEMP/apkmd/apkmd"                "https://github.com/tanishqmanuja/apkmirror-downloader/releases/download/v$APKMD_VERSION/apkmd"              && echo "$APKMD_SHA256  $RUNNER_TEMP/apkmd/apkmd" | sha256sum -c - && chmod +x "$RUNNER_TEMP/apkmd/apkmd"              && (cd "$RUNNER_TEMP/apkmd" && cp "$GITHUB_WORKSPACE/tools/apkmd.json" apps.json && ./apkmd apps.json); then
-            FILE=$(ls "$RUNNER_TEMP"/apkmd/out/* 2>/dev/null | head -1)
-          fi
-          [ -n "$FILE" ] || echo "::warning::apkmd did not download Waze; trying tools/apkmirror.py"
-          python -I tools/apkmirror.py "$RUNNER_TEMP/in" $FILE | tee "$RUNNER_TEMP/apkmirror.log"
+          python -I tools/apkmirror.py "$RUNNER_TEMP/in" | tee "$RUNNER_TEMP/apkmirror.log"
           VERSION=$(tail -1 "$RUNNER_TEMP/apkmirror.log")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # the APK's versionName, set by patch.sh from the same build number

@@ -1,9 +1,7 @@
 """Download the latest stable Waze for the car from APKMirror and make it one installable APK.
 
-Usage: python -I apkmirror.py <out-dir> [downloaded.apkm|.apk]
+Usage: python -I apkmirror.py <out-dir>
 Writes <out-dir>/waze-<version>.apk (splits merged by merge_splits.py, unsigned) and prints the version last.
-With a file already downloaded from APKMirror (CI fetches it with apkmd first), only that last part runs; the
-version is read from the file's name, as APKMirror names it.
 
 Picks the newest release that is not a beta/alpha, then its variant for arm64-v8a with a minimum Android the car
 (Android 11) meets, preferring a bundle (APKM: base + config splits) over a plain APK, and follows the variant page
@@ -82,27 +80,18 @@ def download(variant_href, dest):
     dest.write_bytes(data)
 
 
-def main(out_dir, local=None):
+def main(out_dir):
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    if local:
-        named = re.search(r"_(\d+(?:\.\d+)+)[-_]", pathlib.Path(local).name)
-        assert named, f"no version in the file name {local}"
-        version = named.group(1)
-        with zipfile.ZipFile(local) as z:
-            bundle = "base.apk" in z.namelist()
-        print(f"Waze {version}: {local} ({'bundle' if bundle else 'apk'})")
-    else:
-        version, release = latest_release()
-        href, bundle = variant(release)
-        print(f"Waze {version}: {BASE}{href} ({'bundle' if bundle else 'apk'})")
+    version, release = latest_release()
+    href, bundle = variant(release)
+    print(f"Waze {version}: {BASE}{href} ({'bundle' if bundle else 'apk'})")
     apk = out / f"waze-{version}.apk"
     if not bundle:
-        shutil.copyfile(local, apk) if local else download(href, apk)
+        download(href, apk)
     else:
-        apkm = pathlib.Path(local) if local else out / f"waze-{version}.apkm"
-        if not local:
-            download(href, apkm)
+        apkm = out / f"waze-{version}.apkm"
+        download(href, apkm)
         parts = out / "splits"
         shutil.rmtree(parts, ignore_errors=True)
         with zipfile.ZipFile(apkm) as z:
@@ -118,4 +107,4 @@ def main(out_dir, local=None):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(sys.argv[1])
