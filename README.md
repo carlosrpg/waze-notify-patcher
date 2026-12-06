@@ -93,6 +93,22 @@ On the car: install MicroG-RE (https://github.com/MorpheApp/MicroG-RE/releases; 
 too), add the Google account in its settings, then "Log in with Google" in Waze. `MICROG_SIGNATURE= bash patch.sh …` builds for Google Play services
 instead. The patches are found by stable strings and fail the build loudly if a future Waze moves them.
 
+## CI's copy of Waze
+
+CI downloads the latest stable Waze from APKMirror, which often refuses scripted requests (HTTP 403). The build then
+uses the copy in this repository's `waze-input` release: the unmodified APK with its splits merged, a prerelease so
+the app's update check never sees it.
+
+`tools/waze_input.sh` keeps that copy current, and the pre-push hook runs it before every push. Enable the hook once
+per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+When APKMirror refuses the script too, the hook only warns. Download the new version's arm64-v8a bundle in a browser
+and run `bash tools/waze_input.sh <downloaded file>`.
+
 ## Cluster
 
 `ClusterLayout` acts when a Waze window is on a landscape display other than the main one (the instrument

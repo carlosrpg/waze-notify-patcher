@@ -56,10 +56,20 @@ jobs:
 
       - name: Download the latest Waze from APKMirror
         id: waze
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail   # a failed download stops here, not in the next step
-          python -I tools/apkmirror.py "$RUNNER_TEMP/in" | tee "$RUNNER_TEMP/apkmirror.log"
-          VERSION=$(tail -1 "$RUNNER_TEMP/apkmirror.log")
+          # APKMirror often refuses the runners (HTTP 403). Then the build uses the copy kept in the waze-input
+          # release, which tools/waze_input.sh refreshes from a developer's machine before every push.
+          if python -I tools/apkmirror.py "$RUNNER_TEMP/in" > "$RUNNER_TEMP/apkmirror.log"; then
+            cat "$RUNNER_TEMP/apkmirror.log"
+            VERSION=$(tail -1 "$RUNNER_TEMP/apkmirror.log")
+          else
+            echo "::warning::APKMirror refused the download; using the copy in the waze-input release"
+            gh release download waze-input --pattern 'waze-*.apk' --dir "$RUNNER_TEMP/in"
+            VERSION=$(basename "$RUNNER_TEMP"/in/waze-*.apk .apk); VERSION=${VERSION#waze-}
+          fi
+          test -f "$RUNNER_TEMP/in/waze-$VERSION.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # the APK's versionName, set by patch.sh from the same build number
           if [ "$BUILD_NUMBER" -gt 0 ]; then FULL="$VERSION-build$BUILD_NUMBER"; else FULL="$VERSION-dev"; fi
