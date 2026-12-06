@@ -26,16 +26,16 @@ DENSITIES = ["ldpi", "mdpi", "tvdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
-def get(path, referer=BASE + "/"):
+def get(path, referer=BASE + "/", tries=5):
     req = urllib.request.Request(path if path.startswith("http") else BASE + path,
                                  headers={"User-Agent": UA, "Referer": referer, "Accept-Language": "en"})
-    for attempt in range(5):
+    for attempt in range(tries):
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 return r.read(), r.geturl()
         except urllib.error.HTTPError as e:
             # APKMirror's Cloudflare refuses some runner IPs for a while; a later try usually gets through
-            if e.code not in (403, 429) and e.code < 500 or attempt == 4:
+            if e.code not in (403, 429) and e.code < 500 or attempt == tries - 1:
                 raise
             print(f"HTTP {e.code} on {req.full_url}, retrying", file=sys.stderr)
             time.sleep(30 * (attempt + 1))
@@ -45,8 +45,8 @@ def text(html):
     return " ".join(re.sub(r"<[^>]+>", " ", html).split())
 
 
-def latest_release():
-    html = get(APP)[0].decode()
+def latest_release(tries=5):
+    html = get(APP, tries=tries)[0].decode()
     for title, href in re.findall(r'<h5 title="([^"]+)"[^>]*>.*?class="fontBlack" href="([^"]+-release/)"', html, re.S):
         if not re.search(r"\b(beta|alpha)\b", title, re.I):
             return re.search(r"\d+(?:\.\d+)+", title).group(0), href
@@ -119,6 +119,6 @@ def main(out_dir, local=None):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--version":   # only name the latest stable version
-        print(latest_release()[0])
+        print(latest_release(tries=1)[0])   # asked by the pre-push hook: no waiting
     else:
         main(*sys.argv[1:3])
