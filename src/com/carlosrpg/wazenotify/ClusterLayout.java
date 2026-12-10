@@ -43,10 +43,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClusterLayout implements Application.ActivityLifecycleCallbacks {
     private static final String TAG = "WazeCluster";
 
-    // navX: the box's centre; 708 of the cluster's 1920 px puts the capped box at 508..908
-    private static final float navX = 708f / 1920f, navTop = 0.3f, navScale = 0.8f;
+    // navX: the box's centre; 583 of the cluster's 1920 px puts the capped box at 358..808
+    private static final float navX = 583f / 1920f, navTop = 0.3f, navScale = 0.8f;
     // the widest the turn box shows, in px: a little narrower than the ETA box (560, Patches.applyClusterEtaSheetShape)
-    private static final float navMaxWidth = 400f;
+    private static final float navMaxWidth = 450f;
     // car marker (JConfig's own height is 0.8; lower = higher on screen). The alert state has its own height (car.y.alert),
     // kept from when Waze's ETA changed shape during alerts. car.y puts the car where the speedometer sits, just
     // above the ETA box (emulator cluster at the car's 1920x720); speed.dx then moves the speedometer right, clear of it.
@@ -312,16 +312,26 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
                     speed.setScaleY(speedScale);
                     float tx = speedDx * root.getWidth();
                     if (Math.abs(tx - speed.getTranslationX()) > 0.5f) speed.setTranslationX(tx);
+                    float ty = speedToCarY(root, speed);
+                    if (Math.abs(ty - speed.getTranslationY()) > 0.5f) speed.setTranslationY(ty);
                 }
                 startReanchor();
             } else if (was) {
                 if (nav != null) { nav.setScaleX(1f); nav.setScaleY(1f); nav.setTranslationX(0f); nav.setTranslationY(0f); }
-                if (speed != null) { speed.setScaleX(1f); speed.setScaleY(1f); speed.setTranslationX(0f); }
+                if (speed != null) { speed.setScaleX(1f); speed.setScaleY(1f); speed.setTranslationX(0f); speed.setTranslationY(0f); }
                 if (currentRoot == root) { currentRoot = null; clusterActive = false; }
             }
         } catch (Throwable t) {
             Log.w(TAG, "apply failed", t);
         }
+    }
+
+    /** The shift that puts the speedometer's centre at the car marker's height (car.y of the window, as the map is
+     *  told), whatever Waze's layout does with or without a route. Its pivot is its centre, so scaling keeps that. */
+    private static float speedToCarY(View root, View speed) {
+        int[] loc = new int[2];
+        ((View) speed.getParent()).getLocationInWindow(loc);
+        return carYNow() * root.getHeight() - (loc[1] + speed.getTop() + speed.getHeight() / 2f);
     }
 
     /** Waze's turn-by-turn box: the parent of its lane-guidance view (resource names survive obfuscation). */
@@ -599,6 +609,8 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
     private static final Runnable REANCHOR = new Runnable() {
         @Override public void run() {
             if (!clusterActive) { reanchoring = false; return; }
+            View root = currentRoot;
+            if (root != null) apply(null, root);   // also without a layout pass (the speedometer follows car.y)
             Object m = mapManager;
             String id = mapId;
             if (m != null && id != null) {

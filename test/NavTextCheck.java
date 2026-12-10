@@ -56,6 +56,16 @@ public final class NavTextCheck {
         eq(UpdateTag.build("waze-5.28.5.0"), 0);
         eq(UpdateTag.build("waze-5.28.5.0-buildx"), 0);
         eq(UpdateTag.build(null), 0);
+
+        // one announcement per alert, whichever window asks
+        byte[] a = {1, 2}, b = {3};
+        eq(AlertOnce.first("playSoundNTV", a, 1000), true);
+        eq(AlertOnce.first("playSoundNTV", a.clone(), 1200), false);
+        eq(AlertOnce.first("onAlertStartNTV", a, 1200), true);
+        eq(AlertOnce.first("playSoundNTV", b, 1300), true);
+        eq(AlertOnce.first("playZoneAlertExitSoundNTV", null, 1300), true);
+        eq(AlertOnce.first("playZoneAlertExitSoundNTV", null, 1400), false);
+        eq(AlertOnce.first("playSoundNTV", a, 1000 + AlertOnce.WINDOW_MS), true);
         System.out.println("NavTextCheck: all checks passed");
     }
 }

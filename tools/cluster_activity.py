@@ -36,6 +36,7 @@ def main(decoded):
     koin_scope(decoded)
     app_nav_host(decoded)
     alert_callbacks(decoded)
+    alert_sounds(decoded)
     nav_box_width(decoded)
     return 0
 
@@ -105,6 +106,36 @@ def nav_box_width(decoded):
     open(p, "w", encoding="utf-8", newline="\n").write(text)
     print(f"turn box: width capped on the cluster ({os.path.relpath(p, decoded)})")
 
+
+
+# Each window's alert popup, as it shows, calls AlerterNativeManager's onAlertStartNTV and playSoundNTV for its alert
+# (and playZoneAlertExitSoundNTV as a zone ends): with the cluster window open every alert (speed trap, bump, pothole)
+# was announced twice. Every call site of those JNI methods (stable names) goes through AlertOnce, which lets one call
+# per alert through.
+ALERTER = "Lcom/waze/alerters/AlerterNativeManager;->"
+ALERT_SOUNDS = {
+    "onAlertStartNTV([B)V": "onAlertStart(Ljava/lang/Object;[B)V",
+    "playSoundNTV([B)V": "playSound(Ljava/lang/Object;[B)V",
+    "playZoneAlertExitSoundNTV()V": "playZoneAlertExitSound(Ljava/lang/Object;)V",
+}
+
+
+def alert_sounds(decoded):
+    done = {k: 0 for k in ALERT_SOUNDS}
+    for p in glob.glob(os.path.join(decoded, "smali*", "com", "waze", "**", "*.smali"), recursive=True):
+        text = open(p, encoding="utf-8").read()
+        if ALERTER not in text and "Lcom/carlosrpg/wazenotify/AlertOnce;->" not in text:
+            continue
+        new = text
+        for native, ours in ALERT_SOUNDS.items():
+            new = re.sub(r"invoke-virtual (\{[pv0-9, ]+\}), " + re.escape(ALERTER + native),
+                         lambda m: f"invoke-static {m.group(1)}, Lcom/carlosrpg/wazenotify/AlertOnce;->{ours}", new)
+            done[native] += new.count("Lcom/carlosrpg/wazenotify/AlertOnce;->" + ours)
+        if new != text:
+            open(p, "w", encoding="utf-8", newline="\n").write(new)
+    missing = [k for k, n in done.items() if n == 0]
+    assert not missing, f"alert sound call sites not found: {missing}"
+    print(f"alert sounds: one per alert across windows ({done})")
 
 # Waze's in-app navigation (side menu, search, ...) opens its screens in one fragment manager, kept in a static field
 # that each window's navigation host fragment overwrites with its own as it is created: the cluster window, created
