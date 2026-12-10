@@ -115,8 +115,9 @@ and run `bash tools/waze_input.sh <downloaded file>`.
 cluster): it shrinks Waze's turn box and moves it to the cluster ellipse's north-west, and with the JConfig patches
 keeps the car marker between the speedometer and the ETA (re-applied every 2 s, with its own height while an alert
 shows the full-width ETA bar). The positions are built in (`ClusterLayout`), matched to the car's 1920x720 cluster.
+The speedometer's centre is kept at the car marker's height, with or without a route.
 
-The turn box shows at most 400 px wide (the ETA box is 560). Waze puts the box in an `AndroidView` that fills its column, and
+The turn box shows at most 450 px wide, at x 358..808 (the ETA box is 560). Waze puts the box in an `AndroidView` that fills its column, and
 on the cluster that column is sometimes wider. `tools/cluster_activity.py` routes the `AndroidView`'s modifier through
 `ClusterLayout.navBoxModifier`, which adds a width cap in a window on the cluster. Inside the capped box, the street
 wraps to a second line, road shields and signs shrink together to stay on one line, and Waze's lane icons shrink to fit as
@@ -135,10 +136,11 @@ notification), and QuickSettings opens `ClusterMainActivity`, the map, on the cl
 - Waze's activity manager (found by its `WazeActivityManager` log tag) opens Waze's other screens (trip overview,
   settings) over the activity resumed last and its dialogs over the last created main activity; hooks keep both on
   the centre window.
-- Each alert is announced once. Each window's main screen has its own popup state holder, and every holder with
-  callbacks on tells a shown alert so, which starts its sound in Waze's native code. The cluster window's holder (found
-  by its `callbacksEnabled=` log line) keeps them off while a centre window lives, the way Waze turns the phone's off
-  while a car screen shows.
+- Each alert is announced once. Each window shows its own popup for an alert (speed trap, bump, pothole, ...), and
+  each popup, as it shows, calls Waze's native `onAlertStartNTV` and `playSoundNTV` for it (`playZoneAlertExitSoundNTV`
+  as a zone ends). Every call site of those JNI methods goes through `AlertOnce`, which lets the same call for the same
+  alert through once in 5 s, whichever window sent it. The cluster window's insight popups (their holder found by its
+  `callbacksEnabled=` log line) also stay quiet while a centre window lives.
 - A new cluster window replaces an older one; QuickSettings' bring-back closes it (a package-targeted
   `com.carlosrpg.wazenotify.CLOSE_CLUSTER_WINDOW` broadcast); and 2 s after Waze's last centre window closes, the
   cluster window closes too.

@@ -56,7 +56,7 @@ test -f "$APKTOOL" || { echo "apktool jar not found: $APKTOOL (set APKTOOL)"; ex
 echo "== 1. self-check the text rules (version-independent)"
 rm -rf "$WORK"; mkdir -p "$WORK/test" "$WORK/classes" "$WORK/dex" "$HERE/gen"
 javac --release 8 -encoding UTF-8 -d "$(w "$WORK/test")" "$(w "$HERE/src/com/carlosrpg/wazenotify/NavText.java")" \
-  "$(w "$HERE/src/com/carlosrpg/wazenotify/UpdateTag.java")" "$(w "$HERE/test/NavTextCheck.java")"
+  "$(w "$HERE/src/com/carlosrpg/wazenotify/UpdateTag.java")" "$(w "$HERE/src/com/carlosrpg/wazenotify/AlertOnce.java")"   "$(w "$HERE/test/NavTextCheck.java")"
 java -cp "$(w "$WORK/test")" com.carlosrpg.wazenotify.NavTextCheck
 
 echo "== 2. decode the apk"
