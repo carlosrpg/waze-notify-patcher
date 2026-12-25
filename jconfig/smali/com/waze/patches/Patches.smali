@@ -12922,7 +12922,10 @@
     :cond_3
     if-eqz v1, :cond_4
 
-    const/16 v5, 0xf0
+    # The centre display's density for Waze, picked in QuickSettings (JConfig's was 240 dpi).
+    invoke-static {}, Lcom/carlosrpg/wazenotify/UiScale;->densityDpi()I
+
+    move-result v5
 
     goto :goto_0
 
@@ -12931,7 +12934,9 @@
 
     .line 1836
     :goto_0
-    const/high16 v6, 0x3fc00000    # 1.5f
+    invoke-static {}, Lcom/carlosrpg/wazenotify/UiScale;->density()F
+
+    move-result v6
 
     if-eqz v1, :cond_5
 
@@ -12953,7 +12958,9 @@
 
     .line 1838
     :goto_2
-    const/high16 v8, 0x43700000    # 240.0f
+    invoke-static {}, Lcom/carlosrpg/wazenotify/UiScale;->xdpi()F
+
+    move-result v8
 
     if-eqz v1, :cond_7
 
