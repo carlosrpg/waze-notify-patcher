@@ -64,6 +64,7 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         app = application;
         application.registerActivityLifecycleCallbacks(new ClusterLayout());
         listenForQuickSettings(application);
+        UiScale.listen(application);
     }
 
     // ---- two windows: Waze's own on the centre display, ClusterMainActivity (the map) on the cluster -------------
@@ -202,6 +203,14 @@ public final class ClusterLayout implements Application.ActivityLifecycleCallbac
         for (WeakReference<Activity> ref : new ArrayList<>(WINDOWS)) {
             Activity w = ref.get();
             if (w != null && !w.isFinishing() && displayId(w) != Display.DEFAULT_DISPLAY) w.finish();
+        }
+    }
+
+    /** Draws Waze's windows on the centre display anew, at the size UiScale now gives. */
+    static void recreateCentre() {
+        for (WeakReference<Activity> ref : new ArrayList<>(WINDOWS)) {
+            Activity w = ref.get();
+            if (w != null && !w.isFinishing() && !w.isDestroyed() && displayId(w) == Display.DEFAULT_DISPLAY) w.recreate();
         }
     }
 

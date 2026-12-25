@@ -217,6 +217,9 @@ sub-text while navigating.
 - `src/com/carlosrpg/wazenotify/Updater.java`, `UpdateTag.java` — update check, download and install.
 - `tools/derive.py` — writes `gen/NavMap.java` per APK.
 - `tools/hook_oncreate.py` — inserts the onCreate call.
+- `tools/ui_scale.py`, `UiScale.java` — the size on the centre display, picked in QuickSettings (its `ui_dpi` provider
+  call at start, its `com.carlosrpg.UI_DPI` broadcast live); 360 dpi unless changed. JConfig's own density override
+  takes it from there too.
 - `jconfig/`, `tools/port_jconfig.py` — JConfig's cluster patch classes; ports them onto this Waze.
 - `tools/rename_package.py` — moves the application id.
 - `tools/cluster_activity.py` — adds the cluster window class (ClusterMainActivity).
